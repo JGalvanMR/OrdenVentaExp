@@ -129,6 +129,7 @@ namespace OrdenVentaExp
         public OrdVenExp()
         {
             InitializeComponent();
+            InicializarCalendarioCosecha();
             string ruta = @"C:\SisGabWeb\fondo_formularios.jpg";
             this.BackgroundImage = System.Drawing.Bitmap.FromFile(ruta);
             LblFecArchivo.Text = "Ver. " + Convert.ToDateTime(File.GetLastWriteTime(@"C:\Sisgabweb\OrdenVentaExp.exe")).ToString();
@@ -1254,6 +1255,170 @@ namespace OrdenVentaExp
             }
         }
 
+        #region CALENDARIO Y RANGO DE LA FECHA DE COSECHA
+        // La fecha de cosecha/elaboracion/recepcion se elige de un calendario (no se teclea) y solo puede ser
+        // del dia en curso o de hasta ToleranciaCosechaDias dias anteriores; nunca posterior a fechaPed.
+        private const int ToleranciaCosechaDias = 3;
+        private const string ColFechaCosecha = "fecha_cos";
+        private DateTimePicker dtpCosecha;
+        private bool cargandoCosecha = false;
+        private string fechaPedidoAntesCosecha = "";
+
+        private void InicializarCalendarioCosecha()
+        {
+            dtpCosecha = new DateTimePicker();
+            dtpCosecha.Format = DateTimePickerFormat.Custom;
+            dtpCosecha.CustomFormat = "dd/MM/yyyy";
+            dtpCosecha.ShowCheckBox = true; // desmarcado = sin fecha de cosecha
+            dtpCosecha.Visible = false;
+            dtpCosecha.ValueChanged += dtpCosecha_ValueChanged;
+            DGV2.Controls.Add(dtpCosecha);
+
+            DGV2.Columns[ColFechaCosecha].Width = System.Math.Max(DGV2.Columns[ColFechaCosecha].Width, 125);
+
+            DGV2.CellBeginEdit += DGV2_CellBeginEditCosecha;
+            DGV2.CellEnter += DGV2_CellEnterCosecha;
+            DGV2.CellClick += DGV2_CellEnterCosecha;
+            DGV2.CellLeave += delegate { OcultarCalendarioCosecha(); };
+            DGV2.Scroll += delegate { OcultarCalendarioCosecha(); };
+            DGV2.ColumnWidthChanged += delegate { OcultarCalendarioCosecha(); };
+            DGV2.RowHeightChanged += delegate { OcultarCalendarioCosecha(); };
+            DGV2.DataSourceChanged += delegate { OcultarCalendarioCosecha(); };
+            txtfecha.Enter += delegate { fechaPedidoAntesCosecha = txtfecha.Text; };
+            txtfecha.Leave += delegate { if (txtfecha.Text != fechaPedidoAntesCosecha) { DateTime ant; if (!DateTime.TryParse(fechaPedidoAntesCosecha, out ant)) ant = FechaReferenciaCosecha(); RevisarCosechaPorCambioDeFechaPedido(ant); } };
+        }
+
+        // Fecha del pedido: punto de partida del rango de la fecha de cosecha (si el texto no es fecha valida, hoy)
+        private DateTime FechaReferenciaCosecha()
+        {
+            DateTime f;
+            return DateTime.TryParse(txtfecha.Text, out f) ? f.Date : DateTime.Today;
+        }
+
+        private void OcultarCalendarioCosecha()
+        {
+            if (dtpCosecha != null) dtpCosecha.Visible = false;
+        }
+
+        // La fecha no se escribe a mano: solo se cambia desde el calendario
+        private void DGV2_CellBeginEditCosecha(object sender, DataGridViewCellCancelEventArgs e)
+        {
+            if (e.ColumnIndex >= 0 && DGV2.Columns[e.ColumnIndex].Name == ColFechaCosecha)
+                e.Cancel = true;
+        }
+
+        private void DGV2_CellEnterCosecha(object sender, DataGridViewCellEventArgs e)
+        {
+            OcultarCalendarioCosecha();
+            if (e.RowIndex < 0 || e.ColumnIndex < 0 || DGV2.Columns[e.ColumnIndex].Name != ColFechaCosecha) return;
+            if (DGV2.ReadOnly || DGV2.Columns[e.ColumnIndex].ReadOnly || DGV2.Rows[e.RowIndex].IsNewRow) return;
+
+            DateTime fechaPed = FechaReferenciaCosecha();
+            cargandoCosecha = true;
+            try
+            {
+                // el orden importa: Min debe ser menor que Max, y el Max anterior puede ser menor que el nuevo Min (pedido adelantado)
+                dtpCosecha.MaxDate = DateTimePicker.MaximumDateTime;
+                dtpCosecha.MinDate = fechaPed.AddDays(-ToleranciaCosechaDias);
+                dtpCosecha.MaxDate = fechaPed;
+
+                DateTime actual;
+                string txt = Convert.ToString(DGV2.Rows[e.RowIndex].Cells[e.ColumnIndex].Value).Trim();
+                bool valida = DateTime.TryParseExact(txt, "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out actual)
+                              && actual.Date >= dtpCosecha.MinDate && actual.Date <= dtpCosecha.MaxDate;
+                dtpCosecha.Value = valida ? actual.Date : fechaPed;
+                // sin fecha, o con una fecha fuera del rango del pedido: se muestra desmarcado hasta que elijan una vigente
+                dtpCosecha.Checked = valida;
+            }
+            finally { cargandoCosecha = false; }
+
+            dtpCosecha.Bounds = DGV2.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, true);
+            dtpCosecha.Visible = true;
+        }
+
+        private void dtpCosecha_ValueChanged(object sender, EventArgs e)
+        {
+            if (cargandoCosecha || DGV2.CurrentCell == null || DGV2.CurrentCell.OwningColumn.Name != ColFechaCosecha) return;
+            DGV2.CurrentCell.Value = dtpCosecha.Checked ? dtpCosecha.Value.ToString("dd/MM/yyyy") : "";
+            DGV2.CurrentCell.Tag = null;
+            DGV2.CurrentCell.Style.BackColor = Color.Empty;
+        }
+
+        // Marca de renglones con fecha de cosecha pendiente de actualizar (el usuario eligio ponerla manualmente)
+        private const string MarcaCosechaPendiente = "COSECHA_PENDIENTE";
+
+        // Si el usuario cambia la fecha del pedido, los renglones que ya tenian fecha de cosecha y quedan fuera del nuevo rango
+        // (fecha del pedido - ToleranciaCosechaDias .. fecha del pedido) se avisan: se pueden actualizar en automatico tomando como
+        // punto de partida la nueva fecha del pedido, o manualmente con el calendario. Solo se tocan renglones que ya tenian fecha.
+        // No se revisa si la fecha del pedido no cambia.
+        private void RevisarCosechaPorCambioDeFechaPedido(DateTime fechaPedAnterior)
+        {
+            if (DGV2.Rows.Count == 0) return;
+            DateTime fechaPed = FechaReferenciaCosecha();
+            if (fechaPed == fechaPedAnterior.Date) return;
+            DateTime minimo = fechaPed.AddDays(-ToleranciaCosechaDias);
+            List<DataGridViewRow> afectados = new List<DataGridViewRow>();
+            foreach (DataGridViewRow row in DGV2.Rows)
+            {
+                if (row.IsNewRow) continue;
+                DateTime d;
+                string txt = Convert.ToString(row.Cells[ColFechaCosecha].Value).Trim();
+                if (txt == "") continue; // el campo no es obligatorio: sin fecha previa no se toca
+                if (DateTime.TryParseExact(txt, "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out d)
+                    && (d.Date > fechaPed || d.Date < minimo))
+                    afectados.Add(row);
+            }
+            OcultarCalendarioCosecha();
+            if (afectados.Count == 0) return;
+
+            string lista = string.Join(", ", afectados.Select(r => (r.Index + 1).ToString()).ToArray());
+            DialogResult resp = MessageBox.Show(
+                "La fecha del pedido cambió a " + fechaPed.ToString("dd/MM/yyyy") + " y la fecha de cosecha de los renglones " + lista +
+                " quedó fuera del rango permitido (de " + minimo.ToString("dd/MM/yyyy") + " a " + fechaPed.ToString("dd/MM/yyyy") + ").\r\n\r\n" +
+                "Es necesario actualizar esas fechas de cosecha.\r\n\r\n" +
+                "SÍ = actualizarlas automáticamente a partir de la nueva fecha del pedido (se conservan los días de antigüedad que tenía cada una).\r\n" +
+                "NO = las actualizaré manualmente con el calendario (solo en los renglones que ya tenían fecha; quedan marcados en rojo).",
+                "Actualizar fechas de cosecha", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+
+            foreach (DataGridViewRow row in afectados)
+            {
+                DataGridViewCell cel = row.Cells[ColFechaCosecha];
+                if (resp == DialogResult.Yes)
+                {
+                    DateTime viejo = DateTime.ParseExact(Convert.ToString(cel.Value).Trim(), "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+                    int antiguedad = (int)(fechaPedAnterior.Date - viejo.Date).TotalDays;
+                    if (antiguedad < 0) antiguedad = 0;
+                    if (antiguedad > ToleranciaCosechaDias) antiguedad = ToleranciaCosechaDias;
+                    cel.Value = fechaPed.AddDays(-antiguedad).ToString("dd/MM/yyyy");
+                    cel.Tag = null;
+                    cel.Style.BackColor = Color.Empty;
+                }
+                else
+                {
+                    cel.Tag = MarcaCosechaPendiente;
+                    cel.Style.BackColor = Color.LightCoral;
+                }
+            }
+        }
+
+        // Antes de guardar: no deben quedar fechas de cosecha marcadas como pendientes de actualizar
+        private bool CosechaPendienteResuelta()
+        {
+            List<int> pendientes = new List<int>();
+            foreach (DataGridViewRow row in DGV2.Rows)
+            {
+                if (row.IsNewRow) continue;
+                if (Convert.ToString(row.Cells[ColFechaCosecha].Tag) == MarcaCosechaPendiente && Convert.ToString(row.Cells[ColFechaCosecha].Value).Trim() != "")
+                    pendientes.Add(row.Index + 1);
+            }
+            if (pendientes.Count == 0) return true;
+            MessageBox.Show("Hay fechas de cosecha pendientes de actualizar (marcadas en rojo) en los renglones " + string.Join(", ", pendientes.Select(r => r.ToString()).ToArray()) +
+                            ".\r\nElija la nueva fecha en el calendario antes de guardar; si el renglón no requiere fecha, desmarque la casilla del calendario.",
+                            "Fecha de cosecha pendiente", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+        #endregion
+
         //valida que se haya introoducida una fecha en el campo de fecha de pedimento
         private void DGV2_CellValidating(object sender, DataGridViewCellValidatingEventArgs e)
         {
@@ -1479,6 +1644,7 @@ namespace OrdenVentaExp
         //botón guardar
         private void btnGuardar_Click(object sender, EventArgs e)
         {
+            if (!CosechaPendienteResuelta()) return;
             switch (opcion)
             {
                 #region guardar
