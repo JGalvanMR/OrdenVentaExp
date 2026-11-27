@@ -189,7 +189,7 @@ namespace OrdenVentaExp
                 sw.WriteLine("\tTRANSPORTISTA: {0} CARTA PORTE: {1} \t\t\t IRAPUATO GTO.\r\n", CBTransportista.SelectedItem.ToString().Trim(), txttalonemb.Text.Trim());
 
                 sw.WriteLine("\tDETALLE DE LA ORDEN DE VENTA\r\n");
-                sw.WriteLine("\tLinea \t Producto \t\t\t\t\t\t\t\t\t\t Pedido \t Tarima \t\t\t\t\t\t\t Tar. Aprox. \tObs\r\n");
+                sw.WriteLine("\tLinea \t Producto \t\t    Fecha Cos.\t\t\t\t\t\t\t Pedido \t Tarima \t\t\t\t\t\t\t Tar. Aprox. \tObs\r\n");
                 for (int i = 0; i < DGV2.Rows.Count; i++)
                 {
                     cmnd2 = thisConnection.CreateCommand();
@@ -209,7 +209,7 @@ namespace OrdenVentaExp
 
                     sw.WriteLine("\t{0} {1} {2}|     {3,3}    |\t{4,10}\t|\t{5,5}| {6,30}|", Convert.ToString(DGV2.Rows[i].Cells["linea"].Value), Convert.ToString(DGV2.Rows[i].Cells["clave_producto"].Value), Convert.ToString(DGV2.Rows[i].Cells["nombre"].Value), Convert.ToDecimal(DGV2.Rows[i].Cells["cajas"].Value), Convert.ToString(DGV2.Rows[i].Cells["nombre_tarima"].Value), resulta.ToString("0.00"), Convert.ToString(DGV2.Rows[i].Cells["observaciones"].Value));
                     //sw.WriteLine("\t\t\t\t\t\t\t\t\t\t\t\t\t   |         \t|\t{0,10}\t\t\t\t\t|\t\t|\t\t\t\t\t\t |", Convert.ToString(DGV2.Rows[i].Cells["subcliente"].Value));
-                    sw.WriteLine("\t{0,21}     {1,20} {2,20}|     {3,3}    |\t{4,34}\t\t\t\t\t\t|\t{5,5}| {6,30} |", FechaCosTexto(DGV2.Rows[i]), "", "", "", Convert.ToString(DGV2.Rows[i].Cells["subcliente"].Value), "", "");
+                    sw.WriteLine("\t{0,21}     {1,20} {2,20}|     {3,3}    |\t{4,34}\t\t\t\t\t\t|\t{5,5}| {6,30} |", "", FechaCosTexto(DGV2.Rows[i]), "", "", Convert.ToString(DGV2.Rows[i].Cells["subcliente"].Value), "", "");
                     //sw.WriteLine("\t Pedimento: {0,15} Fecha: {1,10}\t Aduana: {2,5}", Convert.ToString(DGV2.Rows[i].Cells["pedimento"].Value), Convert.ToString(DGV2.Rows[i].Cells["fecha_ped"].Value), Convert.ToString(DGV2.Rows[i].Cells["aduana"].Value));                                        
                     sumapedido = sumapedido + Convert.ToInt32(DGV2.Rows[i].Cells["cajas"].Value);
                     sumataraprox = sumataraprox + resulta;
@@ -1235,11 +1235,11 @@ namespace OrdenVentaExp
             return clave;
         }
 
-        //texto "Cos: dd/MM/yyyy" para impresión; vacío si no hay fecha
+        //fecha de cosecha dd/MM/yyyy para la columna "Fecha Cos." de la impresión; vacío si no hay fecha
         private string FechaCosTexto(DataGridViewRow row)
         {
             string f = Convert.ToString(row.Cells["fecha_cos"].Value).Trim();
-            return f == "" ? "" : "Cos: " + f;
+            return f;
         }
 
         private Boolean EsFecha(String fecha)
@@ -3433,6 +3433,7 @@ namespace OrdenVentaExp
             e.Graphics.DrawString(drawstring10, drawFont, drawBrush, drawpoint7);//
             e.Graphics.DrawString(drawstring11, drawFont, drawBrush, drawpoint8);//
             e.Graphics.DrawString(drawstring12, drawFont, drawBrush, drawpoint9);//
+            e.Graphics.DrawString("Fecha Cos.", drawFont, drawBrush, new PointF(240.0F, drawpoint9.Y + drawFont.GetHeight(e.Graphics)));//encabezado de la columna Fecha de cosecha
             e.Graphics.DrawString(drawString2, drawFont, drawBrush, drawPoint4);//linea2
             e.Graphics.DrawString(drawString2, drawFont, drawBrush, drawPoint5);//linea3                       
 
@@ -3534,7 +3535,7 @@ namespace OrdenVentaExp
                     e.Graphics.DrawString(subcli, drawFont3, drawBrush, drawsubcli);
                     string cosTxt = FechaCosTexto(DGV2.Rows[i]);
                     if (cosTxt != "")
-                        e.Graphics.DrawString(cosTxt, drawFont3, drawBrush, new PointF(30.0F, cont + 13));
+                        e.Graphics.DrawString(cosTxt, drawFont, drawBrush, new PointF(240.0F, cont + 13));
                     //e.Graphics.DrawString(aduan, drawFont, drawBrush, drawadua);
                     //decimal mPeso = TraePesoEst(DGV2.Rows[i].Cells["clave_producto"].Value.ToString());
                     decimal mPeso = peso_promedio(DGV2.Rows[i].Cells["clave_producto"].Value.ToString(), ObtenerProdTipo(DGV2.Rows[i].Cells["clave_producto"].Value.ToString()));
